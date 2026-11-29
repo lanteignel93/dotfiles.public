@@ -436,7 +436,40 @@ globalkeys = gears.table.join(
         awful.util.spawn_with_shell(
             "gnome-screenshot -acf /tmp/my-screenshot && cat /tmp/my-screenshot | xclip -i -selection clipboard -target image/png"
         )
-    end, { description = "Take a screenshot of entire screen", group = "screenshot" })
+    end, { description = "Take a screenshot of entire screen", group = "screenshot" }),
+
+    -- Laptop keys. On the desktop nothing sends these, so they stay inert there.
+    awful.key({}, "XF86MonBrightnessUp", function()
+        awful.spawn("brightnessctl -q set 5%+")
+    end, { description = "brightness up", group = "laptop" }),
+    awful.key({}, "XF86MonBrightnessDown", function()
+        awful.spawn("brightnessctl -q --min-value=1 set 5%-")
+    end, { description = "brightness down", group = "laptop" }),
+    awful.key({}, "XF86AudioRaiseVolume", function()
+        awful.spawn("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+")
+    end, { description = "volume up", group = "laptop" }),
+    awful.key({}, "XF86AudioLowerVolume", function()
+        awful.spawn("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-")
+    end, { description = "volume down", group = "laptop" }),
+    awful.key({}, "XF86AudioMute", function()
+        awful.spawn("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle")
+    end, { description = "mute", group = "laptop" }),
+    awful.key({}, "XF86AudioMicMute", function()
+        awful.spawn("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle")
+    end, { description = "mic mute", group = "laptop" }),
+    awful.key({}, "XF86AudioPlay", function()
+        awful.spawn("playerctl play-pause")
+    end, { description = "play/pause", group = "laptop" }),
+    awful.key({}, "XF86AudioNext", function()
+        awful.spawn("playerctl next")
+    end, { description = "next track", group = "laptop" }),
+    awful.key({}, "XF86AudioPrev", function()
+        awful.spawn("playerctl previous")
+    end, { description = "previous track", group = "laptop" }),
+    -- xss-lock (started in autostart.sh) answers logind's lock signal.
+    awful.key({ modkey }, "x", function()
+        awful.spawn("loginctl lock-session")
+    end, { description = "lock the screen", group = "awesome" })
 )
 
 clientkeys = gears.table.join(
@@ -537,6 +570,84 @@ clientbuttons = gears.table.join(
         awful.mouse.client.resize(c)
     end)
 )
+
+-- Obsidian popouts on their own tags (laptop only; the desktop keeps its
+-- dashboards on the portrait monitor):
+--   tag 8  Currents Projects (the canvas)
+--   tag 9  the dashboard: Calendar over Today's Agenda, and tabs for Calendars,
+--          Health, Activities and the daily note
+-- A popout's title is the note it shows. Each new Obsidian window gets 15 s to
+-- show one of these; a match moves it once, maximized. A window that shows them
+-- later (the main window, say) is left alone. Super+d jumps to tag 9 and back.
+if awesome.hostname == "laurent-x1-carbon" then
+    local obsidian_homes = {
+        { title = "Currents Projects", tag = 8 },
+        { title = "Calendars", tag = 9 },
+        { title = "Health", tag = 9 },
+        { title = "Activities", tag = 9 },
+        { title = "Calendar", tag = 9 },
+    }
+    local function obsidian_home(c)
+        if not (c.class or ""):lower():find("obsidian", 1, true) then
+            return nil
+        end
+        for _, h in ipairs(obsidian_homes) do
+            if (c.name or ""):find("^" .. h.title .. " %- Personal %- Obsidian") then
+                return h.tag
+            end
+        end
+    end
+    client.connect_signal("manage", function(c)
+        if not (c.class or ""):lower():find("obsidian", 1, true) then
+            return
+        end
+        local function place()
+            local tag = c.valid and obsidian_home(c)
+            if tag and c.screen.tags[tag] then
+                c:disconnect_signal("property::name", place)
+                c:move_to_tag(c.screen.tags[tag])
+                c.maximized = true
+            end
+        end
+        c:connect_signal("property::name", place)
+        gears.timer.start_new(15, function()
+            if c.valid then
+                c:disconnect_signal("property::name", place)
+            end
+            return false
+        end)
+        place()
+    end)
+    local function find_dashboard()
+        for _, c in ipairs(client.get()) do
+            if obsidian_home(c) == 9 then
+                return c
+            end
+        end
+    end
+    globalkeys = gears.table.join(
+        globalkeys,
+        awful.key({ modkey }, "d", function()
+            local s = awful.screen.focused()
+            local dash = s.tags[9]
+            if not dash then
+                return
+            end
+            if dash.selected then
+                awful.tag.history.restore(s)
+                return
+            end
+            if #dash:clients() == 0 then
+                local c = find_dashboard()
+                if c then
+                    c:move_to_tag(dash)
+                    c.maximized = true
+                end
+            end
+            dash:view_only()
+        end, { description = "Obsidian dashboard (again: back)", group = "launcher" })
+    )
+end
 
 -- Set keys
 root.keys(globalkeys)
@@ -677,7 +788,14 @@ beautiful.useless_gap = 10
 -- dead surfaces piled up for a long time before a cycle ran. With the mmap
 -- threshold above, collecting them hands the memory straight back to the OS.
 gears.timer({ timeout = 60, autostart = true, callback = function() collectgarbage("collect") end })
--- Autostart Application
-awful.spawn.with_shell("xrandr --output DP-2 --rotate right")
+-- Quitting (not restarting) ends the systemd session target autostart.sh
+-- starts on the laptop, so a GNOME login afterwards starts clean. A no-op
+-- where the target doesn't exist.
+awesome.connect_signal("exit", function(restarting)
+    if not restarting then
+        os.execute("systemctl --user stop awesome-session.target 2>/dev/null")
+    end
+end)
+-- Autostart Application (the screen layout is set per machine in autostart.sh)
 awful.spawn.with_shell("/home/laurent/.config/awesome/autostart.sh")
 awful.spawn.with_shell("/home/laurent/.config/polybar/launch.sh")
