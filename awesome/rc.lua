@@ -572,20 +572,22 @@ clientbuttons = gears.table.join(
 )
 
 -- Obsidian popouts on their own tags (laptop only; the desktop keeps its
--- dashboards on the portrait monitor):
---   tag 8  Currents Projects (the canvas)
---   tag 9  the dashboard: Calendar over Today's Agenda, and tabs for Calendars,
---          Health, Activities and the daily note
--- A popout's title is the note it shows. Each new Obsidian window gets 15 s to
--- show one of these; a match moves it once, maximized. A window that shows them
--- later (the main window, say) is left alone. Super+d jumps to tag 9 and back.
+-- dashboards on the portrait monitor). Built by
+-- ~/Downloads/x1-setup/add_obsidian_dashboard.py:
+--   tag 7  Today: Calendar over Today's Agenda, beside the daily note
+--   tag 8  Stats: Calendars (the heatmaps) beside Health over Activities
+--   tag 9  Currents Projects (the canvas)
+-- A popout's title is the note it shows (its first pane, when Obsidian starts).
+-- Each new Obsidian window is placed once by its settled title; a window that
+-- shows these notes later (the main window, say) is left alone. Super+d jumps
+-- to tag 7 and back.
 if awesome.hostname == "laurent-x1-carbon" then
     local obsidian_homes = {
-        { title = "Currents Projects", tag = 8 },
-        { title = "Calendars", tag = 9 },
-        { title = "Health", tag = 9 },
-        { title = "Activities", tag = 9 },
-        { title = "Calendar", tag = 9 },
+        { title = "Calendar", tag = 7 },
+        { title = "Calendars", tag = 8 },
+        { title = "Health", tag = 8 },
+        { title = "Activities", tag = 8 },
+        { title = "Currents Projects", tag = 9 },
     }
     local function obsidian_home(c)
         if not (c.class or ""):lower():find("obsidian", 1, true) then
@@ -601,51 +603,62 @@ if awesome.hostname == "laurent-x1-carbon" then
         if not (c.class or ""):lower():find("obsidian", 1, true) then
             return
         end
-        local function place()
-            local tag = c.valid and obsidian_home(c)
+        -- While a vault loads, Obsidian retitles its windows several times, and
+        -- every window briefly shows the same note. So wait until the title has
+        -- been stable for 3 s, then place the window once by that final title.
+        local settle = gears.timer({ timeout = 3, single_shot = true })
+        local function title_changed()
+            settle:again()
+        end
+        settle:connect_signal("timeout", function()
+            if not c.valid then
+                return
+            end
+            c:disconnect_signal("property::name", title_changed)
+            local tag = obsidian_home(c)
             if tag and c.screen.tags[tag] then
-                c:disconnect_signal("property::name", place)
+                -- Remembered, so Super+d still knows this window when its title
+                -- later shows another pane (the daily note, say).
+                c.obsidian_home = tag
                 c:move_to_tag(c.screen.tags[tag])
                 c.maximized = true
             end
-        end
-        c:connect_signal("property::name", place)
-        gears.timer.start_new(15, function()
-            if c.valid then
-                c:disconnect_signal("property::name", place)
-            end
-            return false
         end)
-        place()
+        c:connect_signal("property::name", title_changed)
+        settle:start()
     end)
-    local function find_dashboard()
-        for _, c in ipairs(client.get()) do
-            if obsidian_home(c) == 9 then
-                return c
-            end
-        end
-    end
+    -- Super+d: every dashboard window back to its tag (7, 8, 9), maximized,
+    -- then show tag 7 (Today). If Obsidian isn't open, start it; the manage
+    -- handler above places its popouts as they appear. Pressed on tag 7, it
+    -- goes back instead.
     globalkeys = gears.table.join(
         globalkeys,
         awful.key({ modkey }, "d", function()
             local s = awful.screen.focused()
-            local dash = s.tags[9]
-            if not dash then
-                return
-            end
-            if dash.selected then
+            local today = s.tags[7]
+            if today and today.selected then
                 awful.tag.history.restore(s)
                 return
             end
-            if #dash:clients() == 0 then
-                local c = find_dashboard()
-                if c then
-                    c:move_to_tag(dash)
+            local obsidian_open = false
+            for _, c in ipairs(client.get()) do
+                if (c.class or ""):lower():find("obsidian", 1, true) then
+                    obsidian_open = true
+                end
+                local tag = c.obsidian_home or obsidian_home(c)
+                if tag and c.screen.tags[tag] then
+                    c.obsidian_home = tag
+                    c:move_to_tag(c.screen.tags[tag])
                     c.maximized = true
                 end
             end
-            dash:view_only()
-        end, { description = "Obsidian dashboard (again: back)", group = "launcher" })
+            if not obsidian_open then
+                awful.spawn("obsidian")
+            end
+            if today then
+                today:view_only()
+            end
+        end, { description = "Obsidian dashboards on tags 7/8/9 (starts Obsidian), show 7; again: back", group = "launcher" })
     )
 end
 

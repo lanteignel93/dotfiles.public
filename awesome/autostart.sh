@@ -32,4 +32,7 @@ else
     xrandr --output DP-2 --right-of HDMI-1
     run compton
 fi
-run nitrogen --restore
+# A one-shot, so no run() guard: pgrep -f "nitrogen" can match any command line
+# that mentions it, and then the restore is skipped (11/29: wallpaper gone
+# after an awesome restart).
+nitrogen --restore >/dev/null 2>&1 &
